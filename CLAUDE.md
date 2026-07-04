@@ -97,6 +97,10 @@ ai-todo-cli 的所有业务命令从 `/api/manifest` 动态下发，**严禁在 
 2. 在 `app/api/manifest/route.ts` 的 operations 数组中注册新操作
 3. CLI 自动发现并注册命令，无需修改 CLI 代码
 
+### 跨服务 BFF 透传（反馈/邀请码）
+
+反馈、邀请码等跨 user.stringzhao.life 的调用统一走 BFF cookie 透传：浏览器请求本项目 `/api/feedback/*`（或 `/api/invitation/codes`）→ `getUserFromRequest` 校验本域登录态 → 注入 `serviceKey`（环境变量 `FEEDBACK_SERVICE_KEY=svc-ai-todo`，base-account `ensureUniqueServiceKey` 强制 `svc-` 前缀）→ 透传浏览器 cookie（`req.headers.get("cookie")`，跨 `.stringzhao.life` 生效）到上游 → 4xx 透传状态码 + 错误码映射、5xx/超时统一 502 兜底。参考 `app/api/invitation/codes/route.ts` 与 `app/api/feedback/route.ts` + `lib/feedback.ts`。
+
 ### Vercel Postgres 数组字段
 
 `sql` 模板标签不支持数组类型 → 有数组字段的查询使用 `sql.query()`：
@@ -142,6 +146,7 @@ app/
     all/page.tsx                # 全部任务视图
     notes/page.tsx              # 笔记视图（卡片时间流 + 标签筛选）
     readme/page.tsx             # 使用文档页（AI 输入示例 + 快速上手）
+    feedback/page.tsx           # 我的反馈列表页（我的反馈 + 状态徽章 + 详情对话）
     spaces/
       page.tsx                  # 空间列表
       new/page.tsx              # 创建空间
@@ -185,6 +190,10 @@ app/
     push/vapid/route.ts         # GET 返回 VAPID 公钥
     push/subscribe/route.ts     # POST（订阅）+ DELETE（取消订阅）
     cron/daily-digest/route.ts  # Cron 每日摘要（按 in-app / 邮件 / 推送偏好分发，UTC 01:00 = 北京 09:00）
+    feedback/route.ts           # POST 提交反馈（BFF cookie 透传 user.stringzhao.life/api/feedback）
+    feedback/mine/route.ts      # GET 我的反馈列表（BFF 透传）
+    feedback/attachments/route.ts  # POST 截图上传（multipart 透传）
+    feedback/[id]/messages/route.ts  # POST 追加消息（BFF 透传）
 components/
   SpaceNav.tsx                  # 侧边栏导航（桌面）+ 底部 Tab（移动端）+ 组织区块 + 当前空间一级任务目录 + 通知铃铛
   NLInput.tsx                   # 自然语言输入框，Cmd+K 聚焦，@ 触发成员菜单，传 tasks + parent_task 上下文给 AI；聚焦态下 placeholder 提示父任务名
@@ -216,6 +225,9 @@ components/
   PWAInstallBanner.tsx          # PWA 安装引导横幅（访问 5 次后提示添加到主屏幕，Chrome 一键安装 / iOS 步骤引导）
   VoiceButton.tsx               # 语音按钮组件（idle/recording/transcribing 三态 UI）
   ServiceWorkerRegistrar.tsx    # Service Worker 注册（app 加载时自动注册）
+  FeedbackSheet.tsx             # 反馈提交弹窗（类型+描述+截图，Cmd+K 外的辅助入口）
+  FeedbackList.tsx              # 反馈列表（状态徽章 + 时间倒序）
+  FeedbackDetail.tsx            # 反馈详情（消息流 + 追加输入）
 lib/
   types.ts                      # Task、ParsedTask、ParsedAction、ActionResult、TaskLog、AppNotification、SummaryConfig、LinkedSpace、Organization、OrgMember 等接口
   llm-client.ts                 # DeepSeek 客户端（55s 超时，AbortError 兜底）
@@ -248,9 +260,11 @@ lib/
   db.ts                         # Vercel Postgres CRUD（tasks + task_members + task_logs + push_subscriptions）；空间 = pinned 任务
   task-permissions.ts            # 任务粒度权限矩阵（纯函数：getTaskRoles / checkTaskPermission / getDisallowedFields / TaskPermissionError）
   validations.ts                 # Zod schema（createTaskSchema + formatZodError，API 输入验证）
+  feedback.ts                    # 反馈 BFF 客户端（cookie 透传 + serviceKey 注入 + 错误码映射 + 超时兜底）
 __tests__/
   helpers/                       # 共享测试工具（mock-auth, mock-db, fixtures, make-request）
-  api/                           # API Route 验收测试（notifications, tasks, tasks/[id]）
+  api/                           # API Route 验收测试（notifications, tasks, tasks/[id], feedback-*）
+  lib/                           # 纯函数验收测试（feedback-utils 等）
   task-utils.test.ts            # buildTree 单元测试
   gantt-utils.test.ts           # 日期函数单元测试
   parse-utils.test.ts           # parseItem / parseActions 单元测试（含 move action）

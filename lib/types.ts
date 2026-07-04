@@ -307,3 +307,42 @@ export interface ParsedSummaryConfigAction {
   _originalType?: SummaryConfigActionType;
   _originalTemplateName?: string;
 }
+
+// ===== Feedback（反馈系统，BFF 透传 user.stringzhao.life）=====
+
+export type FeedbackType = "BUG" | "SUGGESTION" | "INQUIRY";
+export type FeedbackStatus = "PENDING" | "IN_PROGRESS" | "RESOLVED" | "IGNORED";
+export type FeedbackAuthorRole = "ADMIN" | "USER";
+
+export interface FeedbackMessage {
+  id?: string;
+  authorRole: FeedbackAuthorRole;
+  content: string;
+  createdAt?: string;
+}
+
+export interface Feedback {
+  id: string;
+  serviceKey?: string;
+  status: FeedbackStatus | "CLOSED";
+  type?: FeedbackType;
+  description?: string;
+  attachments?: { id: string; url: string }[];
+  messages?: FeedbackMessage[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** BFF 前置校验结果。valid=false 时携带 code/message，路由层据此返回 400。 */
+export interface ValidationResult {
+  valid: boolean;
+  code?: string;
+  message?: string;
+}
+
+/** BFF 提交反馈输入（前端只传 type/description/attachments，serviceKey 由 BFF 注入）。 */
+export interface SubmitFeedbackInput {
+  type: FeedbackType;
+  description: string;
+  attachments?: string[];
+}
