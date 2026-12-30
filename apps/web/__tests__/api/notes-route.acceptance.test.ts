@@ -404,7 +404,6 @@ describe("场景6: PATCH /api/notes/[id]", () => {
 
     const { PATCH } = await import("@/app/api/notes/[id]/route");
     const res = await PATCH(
-       
       makePATCH("/api/notes/note-1", {
         title: "x",
         due_date: "2026-01-01",

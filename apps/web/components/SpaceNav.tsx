@@ -11,6 +11,7 @@ import { hasNewUpdate } from "@/lib/changelog";
 import { useSidebarResize } from "@/lib/use-sidebar-resize";
 import { useUnreadCount } from "@/lib/use-notifications";
 import { mutateTasks } from "@/lib/use-tasks";
+import { FeedbackSheet } from "@/components/FeedbackSheet";
 
 interface SpaceTaskNode {
   id: string;
@@ -429,6 +430,11 @@ export function SpaceNav({ spaces, orgs, userEmail, userNickname, isDev }: Props
               <span className="ml-auto w-2 h-2 rounded-full bg-destructive shrink-0" />
             )}
           </Link>
+          <FeedbackSheet>
+            <button type="button" className={navLinkCls(false)}>
+              反馈
+            </button>
+          </FeedbackSheet>
           <Link href="/readme" className={navLinkCls(pathname === "/readme")}>
             文档
           </Link>
