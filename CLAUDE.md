@@ -34,6 +34,11 @@ npm run test:e2e       # 运行 E2E 测试（Playwright）
 npm run lint   # ESLint 检查
 npm run lint:fix  # ESLint 自动修复
 npm run dead-code  # 死代码检测（Knip）
+
+# apps/cli（ai-todo-cli，工具链为 biome + tsup，不走 eslint/prettier）
+npm run cli:build  # 构建 CLI（tsup）
+npm run cli:test   # CLI 单元测试（vitest）
+npm run cli:lint   # CLI 代码检查（biome）
 ```
 
 ## 技术栈
@@ -91,15 +96,17 @@ export async function GET(req: NextRequest) {
 
 ### CLI 命令扩展原则（严格遵守）
 
-ai-todo-cli 的所有业务命令从 `/api/manifest` 动态下发，**严禁在 CLI 中硬编码业务命令**。新增 CLI 命令的正确做法：
+ai-todo-cli（同仓 `apps/cli`）的所有业务命令从 `/api/manifest` 动态下发，**严禁在 CLI 中硬编码业务命令**。新增 CLI 命令的正确做法：
 
-1. 在本项目（ai-todo 服务端）新增 API 路由
-2. 在 `app/api/manifest/route.ts` 的 operations 数组中注册新操作
+1. 在服务端（`apps/web`）新增 API 路由
+2. 在 `apps/web/app/api/manifest/route.ts` 的 operations 数组中注册新操作
 3. CLI 自动发现并注册命令，无需修改 CLI 代码
+
+CLI 与服务端同仓后，manifest 契约变更可在**同一个 PR** 原子更新 `apps/cli` 侧的类型/测试，这是 monorepo 的核心收益——跨包改动不要拆成两个 PR。
 
 ### 跨服务 BFF 透传（反馈/邀请码）
 
-反馈、邀请码等跨 user.stringzhao.life 的调用统一走 BFF cookie 透传：浏览器请求本项目 `/api/feedback/*`（或 `/api/invitation/codes`）→ `getUserFromRequest` 校验本域登录态 → 注入 `serviceKey`（环境变量 `FEEDBACK_SERVICE_KEY=svc-ai-todo`，base-account `ensureUniqueServiceKey` 强制 `svc-` 前缀）→ 透传浏览器 cookie（`req.headers.get("cookie")`，跨 `.stringzhao.life` 生效）到上游 → 4xx 透传状态码 + 错误码映射、5xx/超时统一 502 兜底。参考 `app/api/invitation/codes/route.ts` 与 `app/api/feedback/route.ts` + `lib/feedback.ts`。
+反馈、邀请码等跨 user.stringzhao.life 的调用统一走 BFF cookie 透传：浏览器请求本项目 `/api/feedback/*`（或 `/api/invitation/codes`）→ `getUserFromRequest` 校验本域登录态 → 注入 `serviceKey`（环境变量 `FEEDBACK_SERVICE_KEY=svc-ai-todo`，base-account `ensureUniqueServiceKey` 强制 `svc-` 前缀）→ 透传浏览器 cookie（`req.headers.get("cookie")`，跨 `.stringzhao.life` 生效）到上游 → 4xx 透传状态码 + 错误码映射、5xx/超时统一 502 兜底。参考 `apps/web/app/api/invitation/codes/route.ts` 与 `apps/web/app/api/feedback/route.ts` + `apps/web/lib/feedback.ts`。
 
 ### Vercel Postgres 数组字段
 
@@ -132,14 +139,23 @@ NEXT_PUBLIC_VAPID_PUBLIC_KEY=...                    # Web Push VAPID 公钥
 VAPID_PRIVATE_KEY=...                              # Web Push VAPID 私钥
 API_PROXY_URL=http://43.143.124.222:18082          # 本地 API 代理（frp 隧道）
 API_PROXY_TOKEN=...                                # 代理认证 token
+NEXT_PUBLIC_UMAMI_HOST=...                         # Umami 根域名（浏览器端注入脚本）
+NEXT_PUBLIC_UMAMI_WEBSITE_ID=...                   # Umami Website ID（客户端 PV/UV）
+UMAMI_HOST=...                                     # Umami 含 /api/send 路径（服务端 trackServerEvent）
+UMAMI_WEBSITE_ID=...                               # Umami Website ID（服务端埋点）
 ```
 
 > **注意**: Vercel 上设置环境变量时用 `printf '%s'` 而非 `echo`，避免尾部换行导致 JWT 校验失败。
 
 ## 项目结构
 
+根目录为 npm workspaces monorepo（`apps/*` + `packages/*`），包含两个 app：
+
+- `apps/web/` —— Next.js 16 服务端 + Web UI（eslint + prettier）
+- `apps/cli/` —— ai-todo-cli，面向 AI agent 的命令行工具（TS + tsup + biome，npm 公共包，tag `cli-v*` 触发 OIDC 发布；业务命令全部来自 `/api/manifest`，详见 `apps/cli/CLAUDE.md`）
+
 ```
-app/
+apps/web/app/
   (app)/                        # 路由组，共享 AppShell 布局
     layout.tsx                  # Server Component，读取 user + spaces + orgs，渲染 SpaceNav
     page.tsx                    # 今日视图
@@ -167,6 +183,10 @@ app/
     tasks/tree/route.ts         # GET 树形文本（CLI tasks:tree，format:text → { output }）
     tasks/[id]/route.ts         # GET（单条任务）+ PATCH（完成/更新/分享/取消分享）+ DELETE
     notes/shared/[code]/route.ts  # GET 公开笔记（无需认证，按 share_code 查询）
+    notes/route.ts                # GET（游标分页，type=1 隔离）/ POST 笔记门面（Mac app 接入，session_token 复用 getUserFromRequest）
+    notes/[id]/route.ts           # GET / PATCH / DELETE 单条笔记（NoteDTO 收窄，type=1 铁律，task 视角等同不存在 → 404）
+    notes/[id]/share/route.ts     # POST 生成 share_code / DELETE 取消分享
+    notes/shared/[code]/route.ts  # GET 公开笔记子集（门面视角，无需认证）
     tasks/[id]/logs/route.ts    # GET + POST 任务进展日报
     spaces/route.ts             # GET（我的空间列表）+ POST（创建空间）
     spaces/[id]/route.ts        # GET + PATCH + DELETE
@@ -194,7 +214,7 @@ app/
     feedback/mine/route.ts      # GET 我的反馈列表（BFF 透传）
     feedback/attachments/route.ts  # POST 截图上传（multipart 透传）
     feedback/[id]/messages/route.ts  # POST 追加消息（BFF 透传）
-components/
+apps/web/components/
   SpaceNav.tsx                  # 侧边栏导航（桌面）+ 底部 Tab（移动端）+ 组织区块 + 当前空间一级任务目录 + 通知铃铛
   NLInput.tsx                   # 自然语言输入框，Cmd+K 聚焦，@ 触发成员菜单，传 tasks + parent_task 上下文给 AI；聚焦态下 placeholder 提示父任务名
   ActionPreview.tsx             # 统一操作预览 + 执行（create/update/complete/delete/add_log/move）
@@ -228,7 +248,7 @@ components/
   FeedbackSheet.tsx             # 反馈提交弹窗（类型+描述+截图，Cmd+K 外的辅助入口）
   FeedbackList.tsx              # 反馈列表（状态徽章 + 时间倒序）
   FeedbackDetail.tsx            # 反馈详情（消息流 + 追加输入）
-lib/
+apps/web/lib/
   types.ts                      # Task、ParsedTask、ParsedAction、ActionResult、TaskLog、AppNotification、SummaryConfig、LinkedSpace、Organization、OrgMember 等接口
   llm-client.ts                 # DeepSeek 客户端（55s 超时，AbortError 兜底）
   task-utils.ts                 # 纯函数：buildTree（flat Task[] → 树形 TaskNode[]）
@@ -258,22 +278,50 @@ lib/
   use-pwa-install.ts            # PWA 安装能力 hook（平台检测 + beforeinstallprompt 管理）
   use-media-query.ts            # 响应式 hook（useIsDesktop，768px 断点，SSR-safe）
   db.ts                         # Vercel Postgres CRUD（tasks + task_members + task_logs + push_subscriptions）；空间 = pinned 任务
+  pg.ts                         # pg 兼容层（对齐 @vercel/postgres 双形态 sql`` + sql.query，pool max:5 适配 VPS 2G）
+  notes.ts                      # 笔记 API 门面（NoteDTO 收窄 + type=1 隔离铁律 + 游标分页，供 /api/notes/* 路由调用）
+  notes-auth.ts                 # 笔记鉴权工具（resolveNoteUserId 复用 getUserFromRequest，支持 session_token Bearer）
   task-permissions.ts            # 任务粒度权限矩阵（纯函数：getTaskRoles / checkTaskPermission / getDisallowedFields / TaskPermissionError）
   validations.ts                 # Zod schema（createTaskSchema + formatZodError，API 输入验证）
   feedback.ts                    # 反馈 BFF 客户端（cookie 透传 + serviceKey 注入 + 错误码映射 + 超时兜底）
-__tests__/
+apps/web/__tests__/
   helpers/                       # 共享测试工具（mock-auth, mock-db, fixtures, make-request）
   api/                           # API Route 验收测试（notifications, tasks, tasks/[id], feedback-*）
   lib/                           # 纯函数验收测试（feedback-utils 等）
   task-utils.test.ts            # buildTree 单元测试
   gantt-utils.test.ts           # 日期函数单元测试
   parse-utils.test.ts           # parseItem / parseActions 单元测试（含 move action）
-proxy.ts                        # 路由保护（未登录重定向到 /authorize）
-public/
+apps/web/proxy.ts               # 路由保护（未登录重定向到 /authorize）
+apps/web/public/
   sw.js                         # Service Worker（push 通知 + 离线 fallback）
   manifest.json                 # PWA manifest（standalone 模式 + 苔色主题）
   offline.html                  # 离线提示页（自包含 HTML）
+deploy/                         # VPS 部署产物（node:20-alpine multi-stage Dockerfile + docker-compose.yml external little-bee-net + .dockerignore）
+scripts/
+  db-migrate.mjs                # 幂等建表/迁移脚本（pg 兼容）
+  gen-env-production.sh         # 生成 .env.production（从 .env.local 投影生产所需变量）
+  migrate-data-to-vps.mjs       # Neon → VPS PostgreSQL 数据迁移（pg 双 Pool replica/origin 幂等）
+HANDOFF-VPS-MIGRATION.md        # VPS 迁移 handoff（后续步骤：改 frps/DNS，凭据在 .env.local gitignored）
 ```
+
+## 部署
+
+统一使用 `vps` CLI（来自 `../vps-ops/`，npm 全局命令 `vps`，任意目录可跑，env 自动加载）：
+
+```bash
+vps deploy ai-todo --plan          # dry-run，看将执行什么
+vps deploy ai-todo --yes           # 正式部署（local buildx → ssh load → compose up → 健康检查 → 失败自动回滚）
+vps deploy ai-todo --local-build   # 强制本地构建（当前默认 local）
+vps deploy ai-todo --remote-build  # 远端 VPS 上构建（fallback）
+vps rollback ai-todo               # 回滚到上一版
+```
+
+- **local 模式**（默认）：Mac 上 `docker buildx --platform linux/amd64` 构建 → `save|gzip|ssh load` 推到 VPS → `compose up --no-build`。约 2.5 分钟，比远端构建快 8x。
+- **preflight**：工程根需 `.dockerignore` 覆盖 `node_modules/.next/.git/.env*`（已就绪）。
+- **健康检查**：`https://ai-todo.stringzhao.life/` 接受 200/301/302/307。
+- 旧版手动 rsync + ssh docker compose 方式仍可用，但不推荐。
+
+VPS 详情（IP/容器/DB/网络）见 `../vps-ops/CLAUDE.md`。
 
 ## 任务优先级
 
